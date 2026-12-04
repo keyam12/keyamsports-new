@@ -562,6 +562,28 @@ test('research accepts actual typed structured article text, not navigation or u
   assert.equal(evidenceFromHtml('https://nba.com/news/fixture','<h1>Alpha Bravo result</h1><script type="application/ld+json">{"@type":"WebSite","datePublished":"2026-01-01"}</script>','Alpha Bravo result'),null);
 });
 
+test('NBA research discovers the official team statement even without an outbound ESPN link', async () => {
+  const {researchStory}=require('../agents/ResearchAgent.ts'); const original=global.fetch;
+  const report='https://www.espn.com/nba/story/fixture';
+  const index='https://www.nba.com/kings/news';
+  const story='https://www.nba.com/kings/news/doug-christie-relieved-as-kings-head-coach';
+  const heading='Doug Christie Relieved as Kings Head Coach';
+  const pages=new Map([[report,'<h1>'+heading+'</h1><article>'+('Secondary report only. '.repeat(10))+'</article>'],[index,'<a href="https://nba.com.untrusted.example/kings/news/doug-christie-relieved-as-kings-head-coach">Wrong domain</a><a href="/kings/news/doug-christie-relieved-as-kings-head-coach">Official statement</a>']]);
+  let date=new Date().toISOString(); const calls=[];
+  global.fetch=async input=>{const url=String(input);calls.push(url);
+    const data=url===story?'<h1>'+heading+'</h1><script type="application/ld+json">'+JSON.stringify({'@type':'NewsArticle',headline:heading,datePublished:date,articleBody:'The official team report describes the coaching change in detail. '.repeat(8)})+'</script>':pages.get(url);
+    return new Response(data || '',{status:data?200:404,headers:{'content-type':'text/html'}});};
+  try {
+    const result=await researchStory([report],'Inside the Kings firing of Doug Christie','NBA');
+    assert.equal(result.primaryVerified,true); assert.equal(result.evidence[0].url,story); assert.ok(calls.includes(index));
+    assert.ok(!calls.some(url=>url.includes('untrusted.example')));
+    date='2020-01-01T00:00:00.000Z';
+    assert.equal((await researchStory([report],'Inside the Kings firing of Doug Christie','NBA')).primaryVerified,false);
+    calls.length=0; await researchStory([report],'Inside the Kings firing of Doug Christie','NFL');
+    assert.deepEqual(calls,[report]);
+  } finally { global.fetch=original; }
+});
+
 test('bounded bodies enforce actual streamed bytes even without Content-Length', async () => {
   const {readBoundedText}=require('../lib/requestBody.ts');
   assert.equal(await readBoundedText(new Request('https://keyam.test',{method:'POST',body:'{}'}),2),'{}');

@@ -50,7 +50,7 @@ export async function runEditorialCycle(key=editorialSlotKey()) {
         await rpc('finish_editorial_event',{p_id:event.id,p_lease:event.lease,p_outcome:'held',p_job:null,p_reason:'EVENT_EVIDENCE_EXPIRED'});
         summary.held++;event=null;continue;
       }
-      const research=await researchStory(headlines.map(h=>h.link),headlines[0].headline);
+      const research=await researchStory(headlines.map(h=>h.link),headlines[0].headline,headlines[0].sport);
       if(!research.primaryVerified) {
         await rpc('finish_editorial_event',{p_id:event.id,p_lease:event.lease,p_outcome:'held',p_job:null,p_reason:'PRIMARY_EVIDENCE_NOT_VERIFIED'});
         summary.held++;event=null;continue;
