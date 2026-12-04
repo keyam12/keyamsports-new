@@ -15,7 +15,6 @@ export default function HomeFeed({ initialArticles, today }: { initialArticles: 
   const [favorites, setFavorites] = useState<string[]>([]);
   const [query, setQuery] = useState('');
   const allArticles = initialArticles;
-  const feedLoading = false;
   const articles = allArticles.filter((a) => {
     const favOk = favorites.length === 0 || favorites.includes(a.category);
     const q = query.trim().toLowerCase();
@@ -83,20 +82,20 @@ export default function HomeFeed({ initialArticles, today }: { initialArticles: 
       <div className="grid grid-cols-12 gap-6">
       {/* LEFT SIDE - Main Feed */}
       <div className="col-span-12 lg:col-span-8">
-        <section id="headlines">
+        <section id="headlines" aria-labelledby="headlines-title" className="scroll-mt-28">
           <FavoritesBar onChange={(f, q) => { setFavorites(f); setQuery(q); }} />
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h2 className="font-display text-3xl font-bold uppercase tracking-tight">Latest Headlines</h2>
+              <h2 id="headlines-title" className="font-display text-3xl font-bold uppercase tracking-tight">Latest Headlines</h2>
               <div className="h-1 w-14 bg-primary rounded-full mt-2" />
             </div>
             <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider">AI-assisted · Source-linked</span>
           </div>
-          {feedLoading ? (
-            <p className="text-gray-500 bg-white border rounded-2xl p-5">Loading headlines…</p>
-          ) : articles.length === 0 ? (
-            <p className="text-gray-500 bg-white border rounded-2xl p-5">{allArticles.length === 0 ? "No published headlines are available right now." : "No headlines match your filters."}</p>
-          ) : null}
+          <div role="status" className={articles.length === 0 ? "text-gray-600 bg-white border rounded-2xl p-5" : "sr-only"}>
+            {allArticles.length === 0 ? "No published headlines are available right now."
+              : articles.length === 0 ? "No headlines match your filters."
+              : `${articles.length} ${articles.length === 1 ? "headline" : "headlines"} shown.`}
+          </div>
           <div className="space-y-4">
             {featured && <NewsCard article={featured} featured />}
             {rest.slice(0, 2).map((a: any, i: number) => (

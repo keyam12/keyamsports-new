@@ -198,3 +198,26 @@ test('queue observability remains private',async()=>{
  await db.exec('reset role; set role service_role;');
 });
 test.after(async()=>{await db.close();});
+
+test('editorial hold migration hides legacy rows from readers, preserves admin access, and prevents new public writes', async () => {
+  const isolated = new PGlite();
+  await isolated.exec('create role anon; create role authenticated; create role service_role bypassrls;'+setup);
+  try {
+    const insert = "insert into articles(category,title,summary,status) values ('baseball',$1,$2,$3) returning id";
+    const body = 'Story lead.\n\n[HOLD: primary evidence is missing.]';
+    const held = (await isolated.query(insert,['Hold fixture',body,'published'])).rows[0].id;
+    const safe = (await isolated.query(insert,['Safe fixture','An inline [HOLD: quote] is not an editorial instruction.','published'])).rows[0].id;
+    await isolated.exec(migration('20261204105000_block_editorial_holds.sql'));
+    for (const role of ['anon','authenticated']) {
+      await isolated.exec('set role '+role);
+      assert.deepEqual((await isolated.query('select id from articles where id in ($1,$2)',[held,safe])).rows,[{id:safe}]);
+      await isolated.exec('reset role');
+    }
+    await isolated.exec('set role service_role');
+    assert.equal((await isolated.query('select summary from articles where id=$1',[held])).rows[0].summary,body);
+    await assert.rejects(isolated.query(insert,['New hold','> **[HOLD]**','published']),/articles_no_published_editorial_hold/);
+    await assert.rejects(isolated.query(insert,['[HOLD: review]','Text','published']),/articles_no_published_editorial_hold/);
+    await isolated.query("update articles set status='draft' where id=$1",[held]);
+    await isolated.query(insert,['Reviewed fixture','[HOLDING: normal heading]','published']);
+  } finally { await isolated.close(); }
+});

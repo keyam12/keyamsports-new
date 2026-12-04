@@ -9,12 +9,14 @@ const rows = [
   { id: '00000000-0000-4000-8000-000000000001', category: 'basketball', title: 'Test fixture basketball headline', summary: 'Local browser test content only.', date: '2026-01-02', ai: true, status: 'published', sources: ['https://example.com/source'] },
   { id: '00000000-0000-4000-8000-000000000002', category: 'football', title: 'Test fixture football headline', summary: 'Second local browser test fixture.', date: '2026-01-01', ai: false, status: 'published', sources: ['https://example.com/source'] },
 ];
+const held = { ...rows[0], id:'00000000-0000-4000-8000-000000000003',
+  title:'Local blocked article', summary:'Test headline\n[HOLD: insufficient evidence]', date:'2026-01-03' };
 const fixture = http.createServer((req, res) => {
   res.setHeader('Content-Type', 'application/json');
   if (req.url.startsWith('/rest/v1/rpc/check_private_rate_limit')) return res.end(JSON.stringify({ok:true,retryAfter:0}));
   if (req.url.startsWith('/rest/v1/rpc/editorial_queue_status')) return res.end(JSON.stringify({events:{queued:2},lastCycle:null,alerts:[],feedCursors:[]}));
   if (req.url.startsWith('/rest/v1/agent_jobs')) return res.end('[]');
-  res.end(JSON.stringify(rows));
+  res.end(JSON.stringify([held,...rows]));
 });
 const base = 'http://127.0.0.1:3100';
 (async () => {
@@ -38,6 +40,9 @@ const base = 'http://127.0.0.1:3100';
     const html = await (await fetch(base)).text();
     assert.ok(html.includes(rows[0].title), 'published headline is in server HTML');
     assert.ok(html.includes(rows[0].summary), 'summary is in server HTML');
+    assert.ok(!html.includes(held.title), 'held headline never renders in public HTML');
+    assert.equal((await fetch(`${base}/news/local-blocked-article-${held.id}`)).status, 404);
+    assert.ok(!(await (await fetch(`${base}/api/articles`)).json()).articles.some(article=>article.id===held.id));
     for (const route of ['agents', 'run-agent', 'injury-report']) {
       assert.equal((await fetch(`${base}/api/${route}`)).status, 401);
     }
@@ -49,18 +54,25 @@ const base = 'http://127.0.0.1:3100';
     const sitemap = await (await fetch(`${base}/sitemap.xml`)).text();
     for (const route of ['football', 'contact', 'odds']) assert.ok(sitemap.includes(`/${route}`));
     assert.ok(!sitemap.includes('/agents'));
+    assert.ok(!sitemap.includes(held.id), 'held story is not in the sitemap');
     assert.ok(!sitemap.includes('<lastmod>'));
     const robots = await (await fetch(`${base}/robots.txt`)).text();
     assert.ok(robots.includes('Disallow: /admin'));
     assert.equal((await fetch(`${base}/agents`, { redirect: 'manual' })).status, 307);
     assert.equal((await fetch(`${base}/api/articles`)).headers.get('x-robots-tag'), 'noindex, nofollow');
 
-    browser = await chromium.launch({ executablePath: '/usr/bin/chromium', headless: true, args: ['--no-sandbox'] });
+    browser = await chromium.launch({ executablePath: process.env.KEYAM_CHROMIUM_PATH || '/usr/bin/chromium', headless: true, args: ['--no-sandbox'] });
     const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto(base, { waitUntil: 'networkidle' });
     await page.getByRole('heading', { name: rows[0].title }).waitFor();
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Skip to content');
+    await page.keyboard.press('Enter');
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'main-content');
+    await page.getByRole('navigation', {name:'Main navigation'}).waitFor();
+    await page.getByRole('status').getByText('2 headlines shown.').waitFor({state:'attached'});
     const detailPath = await page.getByRole('link', {name: rows[0].title, exact:true}).getAttribute('href');
     assert.ok(detailPath.startsWith('/news/'));
     const visibleText = (await page.locator('body').innerText()).replace(/[©®™]/gu, '');
@@ -88,7 +100,7 @@ const base = 'http://127.0.0.1:3100';
     await page.screenshot({ path: '/tmp/keyam-verification/mobile.png', fullPage: true });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no mobile horizontal overflow');
     await page.getByRole('searchbox').fill('no-match-fixture');
-    await page.getByText('No headlines match your filters.').waitFor();
+    await page.getByRole('status').getByText('No headlines match your filters.').waitFor();
     for (const [route, heading] of [['basketball', 'Basketball'], ['football', 'Football'], ['baseball', 'Baseball'], ['soccer', 'Soccer']]) {
       await page.goto(`${base}/${route}`, { waitUntil: 'networkidle' });
       await page.getByRole('heading', { name: heading, exact: true }).waitFor();
@@ -109,8 +121,9 @@ const base = 'http://127.0.0.1:3100';
     const loggedIn = await loginResponse;
     assert.equal(loggedIn.status(),200);
     console.log('Browser: admin login succeeded');
-    await page.getByRole('heading', { name: 'Editorial automation', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Editorial automation · Admin Agent', exact: true }).waitFor();
     await page.getByText('Configuration required', { exact: false }).waitFor();
+    await page.getByText('Editorial hold', {exact:true}).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Process news', exact: true }).isDisabled(), true);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'admin has no mobile overflow');
     await page.screenshot({path:'/tmp/keyam-verification/admin-agents.png',fullPage:true});

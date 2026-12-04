@@ -1,4 +1,5 @@
 import { validateArticleInput, validatePublication, isSourceUrl } from "./articleValidation";
+import { hasEditorialHold } from "./editorialHold";
 import { cache } from "react";
 // Articles data layer — the heart of "publish without code push".
 // Published articles live in Supabase (table `articles`) when configured;
@@ -50,7 +51,7 @@ function repositoryFallback(): Article[] {
   // After a complete database migration, this explicit mode prevents a database
   // outage from bringing back articles intentionally unpublished by editors.
   if (process.env.KEYAM_CONTENT_SOURCE === "database") return [];
-  if (process.env.NODE_ENV === "development" && process.env.KEYAM_ENABLE_SAMPLE_CONTENT === "true") return fromSample();
+  if (process.env.NODE_ENV === "development" && process.env.KEYAM_ENABLE_SAMPLE_CONTENT === "true") return uniqueArticles(fromSample());
   return uniqueArticles(getRepositoryPublications()).sort((a, b) => b.date.localeCompare(a.date));
 }
 
@@ -72,7 +73,7 @@ function uniqueArticles(articles: Article[]): Article[] {
   const seen = new Set<string>();
   return articles.filter((article) => {
     const key = article.title.trim().toLowerCase().replace(/\s+/g, " ");
-    if (!key || seen.has(key)) return false;
+    if (!key || seen.has(key) || article.status !== "published" || hasEditorialHold(article.title, article.summary)) return false;
     seen.add(key);
     return true;
   });

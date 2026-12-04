@@ -1,3 +1,4 @@
+import { hasEditorialHold } from "./editorialHold";
 import type { Article } from "./articles";
 export class ArticleInputError extends Error {}
 const categories = ["basketball", "football", "baseball", "soccer"];
@@ -50,5 +51,6 @@ export function validateArticleInput(value: unknown, partial = false): Partial<A
 export function validatePublication(article: Partial<Article>) {
   if (article.status !== "published") return;
   validateArticleInput({ title: article.title, summary: article.summary, category: article.category, date: article.date });
+  if (hasEditorialHold(article.title, article.summary)) throw new ArticleInputError("This article contains an editorial HOLD marker. Resolve the hold before publishing.");
   if (!article.sources?.length || !article.sources.every(isSourceUrl)) throw new ArticleInputError("Publishing requires source URLs and human verification of the story.");
 }

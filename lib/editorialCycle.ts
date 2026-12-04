@@ -8,6 +8,15 @@ export function editorialSlotKey(now=new Date(),minutes:15|30=30) {
   const start=new Date(Math.floor(now.getTime()/(minutes*60_000))*minutes*60_000);
   return 'cycle:'+start.toISOString().slice(0,16).replace('T',':');
 }
+/** Vercel path deliveries can arrive late or be delivered again. For the live
+ *  daily schedule use its original slot, never the HTTP arrival time. */
+export function editorialDeliveryKey(headers: Headers, now = new Date()) {
+  const deliveredAt = headers.get('ce-vssscheduledat');
+  if (headers.get('ce-vssschedulename') !== 'editorial-daily' || !deliveredAt) return undefined;
+  const scheduled = new Date(deliveredAt);
+  if (!Number.isFinite(scheduled.getTime()) || scheduled.getTime() > now.getTime()) return undefined;
+  return editorialSlotKey(scheduled);
+}
 export function discoveryRecord(headline:Headline) {
   if(!validateHeadline(headline))throw new Error('Invalid source event');
   const url=new URL(headline.link);url.hash='';url.hostname=url.hostname.replace(/^www\./,'');
@@ -37,7 +46,10 @@ export async function runEditorialCycle(key=editorialSlotKey()) {
       event=await rpc('claim_editorial_event',{p_key:key,p_cycle_lease:cycle.lease});
       if(!event)break;
       const headlines=(event.headlines || []).filter(validateHeadline) as Headline[];
-      if(!headlines.length)throw new Error('EVENT_EVIDENCE_EXPIRED');
+      if(!headlines.length) {
+        await rpc('finish_editorial_event',{p_id:event.id,p_lease:event.lease,p_outcome:'held',p_job:null,p_reason:'EVENT_EVIDENCE_EXPIRED'});
+        summary.held++;event=null;continue;
+      }
       const research=await researchStory(headlines.map(h=>h.link),headlines[0].headline);
       if(!research.primaryVerified) {
         await rpc('finish_editorial_event',{p_id:event.id,p_lease:event.lease,p_outcome:'held',p_job:null,p_reason:'PRIMARY_EVIDENCE_NOT_VERIFIED'});
@@ -45,16 +57,19 @@ export async function runEditorialCycle(key=editorialSlotKey()) {
       }
       const result=await runDraftJob(`event:${event.id}`,undefined,{headlines,research});
       const state=result.publication?.state;
-      const outcome=result.limited || result.paused?'budget':state==='published'?'published':state==='hold'?'held':result.job?.state==='duplicate'?'duplicate':state==='failed'?'failed':'held';
+      const outcome=result.limited || result.paused?'budget':state==='published'?'published':state==='hold'?'held':result.job?.state==='duplicate'?'duplicate':state==='failed' || state==='pending' || result.job?.state==='failed' || result.job?.state==='running'?'failed':'held';
+      const reason=outcome==='budget'?'DAILY_BUDGET_REACHED':outcome==='held'?'EDITORIAL_HOLD':outcome==='failed'?
+        (state==='failed'||state==='pending'?'PUBLICATION_NOT_VERIFIED':'EDITORIAL_JOB_INCOMPLETE'):null;
       summary.budgetLimited=outcome==='budget';
       if(outcome==='published')summary.published++;
       if(outcome==='held')summary.held++;
       if(outcome==='failed')summary.failed++;
-      await rpc('finish_editorial_event',{p_id:event.id,p_lease:event.lease,p_outcome:outcome,p_job:result.job?.id || null,p_reason:outcome==='budget'?'DAILY_BUDGET_REACHED':outcome==='held'?'EDITORIAL_HOLD':null});
+      await rpc('finish_editorial_event',{p_id:event.id,p_lease:event.lease,p_outcome:outcome,p_job:result.job?.id || null,p_reason:reason});
       event=null;
+      if(outcome==='failed')summary.error=reason;
       break; // At most one AI run; the existing daily budget still applies.
     }
-    await rpc('finish_editorial_cycle',{p_key:key,p_lease:cycle.lease,p_summary:summary,p_failed:false});
+    await rpc('finish_editorial_cycle',{p_key:key,p_lease:cycle.lease,p_summary:summary,p_failed:summary.failed>0});
     console.info('[editorial-cycle]',JSON.stringify({cycle:key,...summary}));
     return summary;
   }catch(error){
