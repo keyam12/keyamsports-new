@@ -6,7 +6,7 @@ import { runEditorialCycle } from './editorialCycle';
 /** Runs the real editorial workflow, then checks durable operational state.
  * Does not elevate budgets, override editorial holds or depend on an open panel.
  */
-export async function runAdminCycle(allowUnscheduledTest = false) {
+export async function runAdminCycle(allowUnscheduledTest = false, deliveryKey?: string) {
   if (process.env.PAUSE_PUBLISHING === 'true') return {published:0,held:0,failed:0,paused:true,error:null};
   const readiness = agentReadiness();
   if (!readiness.ready || (!allowUnscheduledTest && !readiness.scheduled) || process.env.VERCEL_ENV !== 'production') {
@@ -18,7 +18,7 @@ export async function runAdminCycle(allowUnscheduledTest = false) {
   const before = await db.rpc('editorial_queue_status');
   if (before.error || !before.data) throw new Error('ADMIN_QUEUE_UNAVAILABLE');
   const reconciliation = await reconcilePendingPublication();
-  const result = await runEditorialCycle();
+  const result = await runEditorialCycle(deliveryKey);
   const after = await db.rpc('editorial_queue_status');
   const admin = {
     checkedAt: new Date().toISOString(),

@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import AgentJobsPanel from './AgentJobsPanel';
+import { hasEditorialHold } from '../../lib/editorialHold';
 
 interface Article {
   id: string;
@@ -226,7 +227,9 @@ export default function AdminPage() {
           <p className="text-sm text-gray-500">No articles yet. Create a sourced draft above.</p>
         ) : (
           <div className="space-y-3">
-            {articles.map((a) => (
+            {articles.map((a) => {
+              const held = hasEditorialHold(a.title, a.summary);
+              return (
               <div key={a.id} className="border rounded-xl p-3">
                 <div className="flex items-start justify-between gap-2">
                   <div>
@@ -235,10 +238,10 @@ export default function AdminPage() {
                   </div>
                   <span
                     className={`text-[10px] font-bold uppercase px-2 py-1 rounded-full shrink-0 ${
-                      a.status === 'published' ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'
+                      a.status === 'published' && !held ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'
                     }`}
                   >
-                    {a.status}
+                    {held ? "Editorial hold" : a.status}
                   </span>
                 </div>
                 <p className="text-sm text-gray-700 mt-2 whitespace-pre-wrap">{a.summary}</p>
@@ -248,11 +251,11 @@ export default function AdminPage() {
                 <div className="flex gap-3 mt-2">
                   <button onClick={() => {
                     setEditingId(a.id);
-                    setForm({category:a.category,title:a.title,summary:a.summary,sources:(a.sources || []).join('\n'),status:a.status});
+                    setForm({category:a.category,title:a.title,summary:a.summary,sources:(a.sources || []).join('\n'),status:held ? "draft" : a.status});
                     document.getElementById('article-form-title')?.scrollIntoView({block:'start'});
                   }} className="text-xs font-bold text-primary hover:underline">Edit</button>
                   {a.status === 'draft' ? (
-                    <button onClick={() => setStatus(a, 'published')} className="text-xs font-bold text-green-600 hover:underline">
+                    <button disabled={held} onClick={() => setStatus(a, 'published')} className="text-xs font-bold text-green-600 hover:underline disabled:text-gray-500">
                       Publish
                     </button>
                   ) : (
@@ -265,7 +268,8 @@ export default function AdminPage() {
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

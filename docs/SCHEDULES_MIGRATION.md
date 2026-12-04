@@ -24,3 +24,14 @@ If schedule deployment fails, diagnose the deployment before changing the produc
 - https://vercel.com/docs/schedules/handle-runs
 
 The 15–30 minute target remains a separate rollout requiring a reviewed budget and verification.
+
+## Delivery and failure accounting
+
+The authenticated daily path uses Vercel's original scheduled timestamp for the
+durable cycle key when supplied by the named schedule. A late delivery or a
+redelivery therefore stays in its original slot; manual requests and legacy
+calls without schedule metadata retain the existing arrival-time behavior.
+Production cadence, provider spend and publication checks are unchanged.
+Expired candidate evidence is held without ending the cycle, whereas a draft
+job or publication that does not finish is recorded as a retryable failure
+rather than an editorial hold. No failed verification counts as a publication.

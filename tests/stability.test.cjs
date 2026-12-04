@@ -595,3 +595,75 @@ test('research never borrows a fresh structured date from a different recommende
   const html=`<h1>Alpha Bravo official result</h1><main>${'Alpha Bravo verified fixture text. '.repeat(8)}</main><script type="application/ld+json">${JSON.stringify({'@type':'NewsArticle',headline:'Different unrelated story',datePublished:new Date().toISOString(),articleBody:'Unrelated content'})}</script>`;
   assert.equal(evidenceFromHtml('https://nba.com/news/fixture',html,'Alpha Bravo result').publishedAt,undefined);
 });
+
+test('a delayed schedule delivery uses its original slot instead of creating a new cycle', () => {
+  const { editorialDeliveryKey } = require('../lib/editorialCycle.ts');
+  const time = '2026-12-04T12:00:00.000Z';
+  const headers = new Headers({'ce-vssschedulename':'editorial-daily','ce-vssscheduledat':time});
+  assert.equal(editorialDeliveryKey(headers, new Date('2026-12-04T12:05Z')), 'cycle:2026-12-04:12:00');
+  assert.equal(editorialDeliveryKey(headers, new Date('2026-12-04T13:02Z')), 'cycle:2026-12-04:12:00');
+  assert.equal(editorialDeliveryKey(headers, new Date('2026-12-04T11:59Z')), undefined);
+  headers.set('ce-vssscheduledat','invalid');
+  assert.equal(editorialDeliveryKey(headers, new Date('2026-12-04T13:02Z')), undefined);
+  assert.equal(editorialDeliveryKey(new Headers()), undefined);
+});
+
+test('a stale candidate does not block fresh evidence; unfinished publication is retryable and visible', async () => {
+  const db = require('../lib/supabase.ts'), feeds = require('../lib/headlines.ts');
+  const jobs = require('../lib/agentJobs.ts'), research = require('../agents/ResearchAgent.ts');
+  const original = [db.supabaseAdmin, feeds.getHeadlineBatch, jobs.runDraftJob, research.researchStory];
+  const {runEditorialCycle} = require('../lib/editorialCycle.ts');
+  const headline = {sport:'NBA',headline:'Fixture result',description:'Fixture',link:'https://espn.com/story/fixture',published:new Date().toISOString()};
+  const old = {...headline,published:'2020-01-01T12:00:00.000Z'};
+  const events = [{id:'stale',lease:'fixture',headlines:[old]}, {id:'fresh',lease:'fixture',headlines:[headline]}];
+  const finished = [];
+  let cycle, generations = 0;
+  db.supabaseAdmin = () => ({rpc: async (name,args) => {
+    if(name==='claim_editorial_cycle') return {data:{claimed:true,cycle:{lease:'fixture'}}};
+    if(name==='claim_editorial_event') return {data:events.shift() ?? null};
+    if(name==='finish_editorial_event') finished.push(args);
+    if(name==='finish_editorial_cycle') cycle=args;
+    return {data:0};
+  }});
+  feeds.getHeadlineBatch = async () => ({headlines:[],feeds:[{available:true}]});
+  research.researchStory = async () => ({primaryVerified:true,evidence:[],reasons:[]});
+  jobs.runDraftJob = async (key) => {
+    assert.equal(key,'event:fresh');
+    generations++;
+    return {claimed:true,publication:{state:'pending'},job:{id:'fixture-job',state:'needs_review'}};
+  };
+  try {
+    const result=await runEditorialCycle('fixture-stale-and-pending');
+    assert.equal(generations,1);
+    assert.equal(result.held,1);
+    assert.equal(result.published,0);
+    assert.equal(result.failed,1);
+    assert.equal(result.error,'PUBLICATION_NOT_VERIFIED');
+    assert.deepEqual(finished.map(x=>[x.p_id,x.p_outcome,x.p_reason]),[
+      ['stale','held','EVENT_EVIDENCE_EXPIRED'], ['fresh','failed','PUBLICATION_NOT_VERIFIED'],
+    ]);
+    assert.equal(cycle.p_failed,true);
+  } finally {
+    [db.supabaseAdmin, feeds.getHeadlineBatch, jobs.runDraftJob, research.researchStory]=original;
+  }
+});
+
+test('explicit editorial holds are hidden publicly and blocked on publication without rejecting ordinary prose', async () => {
+  const {hasEditorialHold}=require('../lib/editorialHold.ts');
+  const {validatePublication}=require('../lib/articleValidation.ts');
+  const db=require('../lib/supabase.ts');
+  const {getPublishedArticles}=require('../lib/articles.ts');
+  const clear={id:'clear',category:'baseball',title:'Pitchers Hold the Lead',summary:'In the ninth they held the lead. The inline reference [HOLD: example] is quoted here.',date:'2026-01-01',status:'published',sources:['https://example.com/news']};
+  const held={...clear,id:'held',summary:'Headline\r\n\r\n[HOLD: missing primary evidence.]'};
+  assert.equal(hasEditorialHold(clear.title,clear.summary),false);
+  assert.equal(hasEditorialHold(held.title,held.summary),true);
+  assert.equal(hasEditorialHold('', '> **[hold]**'),true);
+  assert.equal(hasEditorialHold('', '[HOLDING: unrelated]'),false);
+  assert.doesNotThrow(()=>validatePublication(clear));
+  assert.doesNotThrow(()=>validatePublication({...held,status:'draft'}));
+  assert.throws(()=>validatePublication(held),/editorial HOLD/);
+  const original=db.supabaseAnon;
+  db.supabaseAnon=()=>({from:()=>({select:()=>({eq:()=>({order:async()=>({data:[held,clear],error:null})})})})});
+  try { assert.deepEqual((await getPublishedArticles()).map(x=>x.id),['clear']); }
+  finally {db.supabaseAnon=original;}
+});
