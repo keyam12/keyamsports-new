@@ -74,7 +74,7 @@ export async function runCrew(
     ctx.sources = sources;
   });
 
-  ctx.research = opts?.research || await researchStory(ctx.sources || [], ctx.topic);
+  ctx.research = opts?.research || await researchStory(ctx.sources || [], ctx.topic, ctx.category === 'basketball' ? 'NBA' : undefined);
   if (ctx.research.evidence.length) {
     ctx.findings = ctx.research.evidence.map(e => `Source: ${e.url}\n${e.text}`).join("\n\n").slice(0, 11000);
     ctx.sources = ctx.research.evidence.map(e => e.url);
